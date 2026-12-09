@@ -1,2 +1,2 @@
-redis-server=8.12.1
+redis-server=8.12.2
 jq
