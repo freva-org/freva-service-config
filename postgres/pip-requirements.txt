@@ -1,1 +1,1 @@
-patroni[etcd3]==4.1.5  # update: latest
+patroni[etcd3]==4.1.6  # update: latest
