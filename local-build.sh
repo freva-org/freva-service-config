@@ -69,7 +69,7 @@ ENV_VARS=(
 )
 
 ### Determine which services to build
-ALL_SERVICES=(mysql solr mongo redis nginx versitygw mlflow postgres)
+ALL_SERVICES=(mysql solr mongo redis nginx versitygw mlflow postgres dev-slurm dev-pbs)
 if [[ -n "$SERVICE" ]]; then
   SERVICES=("$SERVICE")
 else
@@ -82,11 +82,17 @@ for service in "${SERVICES[@]}"; do
   version=$(sed 's/#.*//' "$service/requirements.txt" | grep '=' | head -n 1 | cut -d = -f2 | tr -d '[:space:]')
 
   echo "🔧 Building freva-$service:$version ..."
+  # The dev-* images have their own Containerfile; the rest share one.
+  build_file=Dockerfile
+  if [ -f "$service/Containerfile" ]; then
+    build_file="$service/Containerfile"
+  fi
   extra_tags=()
   if [ -n "$TEST_TAG" ]; then
     extra_tags=(-t "localhost/freva-$service:$TEST_TAG")
   fi
   $build_cmd \
+    -f "$build_file" \
     --build-arg=SERVICE=$service \
     --build-arg=VERSION=$version \
     -t ghcr.io/freva-org/freva-$service:latest \

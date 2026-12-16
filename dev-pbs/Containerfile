@@ -1,0 +1,67 @@
+# platforms: linux/amd64
+#
+# freva-dev-pbs: a one-node OpenPBS (server with its PostgreSQL, scheduler,
+# comm, MoM) in one container, for development and CI. Not for production.
+#
+# OpenPBS comes from its release tag, built as its INSTALL describes
+# (configure, make, make install into /opt/pbs). Rocky 9's Python 3.9 still
+# has the eval.h that the release's hook library includes; Python 3.11
+# removed it. VERSION is the first line of requirements.txt; docker-build.yml
+# and local-build.sh pass it.
+#
+# Users: jane (1001) and joe (1002) in the group hpc (2000), as in
+# freva-dev-slurm. Scripts in /etc/dev-cluster/init.d/ run, as root, once
+# the node is free and before it reports ready (/run/dev-cluster/ready).
+ARG BASE=docker.io/rockylinux/rockylinux:9
+
+FROM ${BASE} AS build
+ARG VERSION
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eux \
+ && dnf install -y dnf-plugins-core epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf install -y gcc gcc-c++ make libtool libtool-ltdl-devel autoconf \
+      automake tar gzip hwloc-devel libX11-devel libXt-devel libedit-devel \
+      libical-devel ncurses-devel perl postgresql-devel postgresql-contrib \
+      python3-devel tcl-devel tk-devel swig expat-devel openssl-devel \
+      libXext-devel libXft-devel zlib-devel cjson-devel diffutils \
+ && curl -fsSL "https://github.com/openpbs/openpbs/archive/refs/tags/v${VERSION}.tar.gz" \
+      | tar -xz -C /tmp \
+ && cd "/tmp/openpbs-${VERSION}" \
+ && ./autogen.sh \
+ && PYTHON=/usr/bin/python3 ./configure --prefix=/opt/pbs --with-python=/usr \
+ && make -j"$(nproc)" \
+ && make install
+
+FROM ${BASE}
+ARG VERSION
+LABEL org.freva.service="dev-pbs"
+LABEL org.opencontainers.image.authors="DRKZ-CLINT"
+LABEL org.opencontainers.image.source="https://github.com/freva-org/freva-service-config"
+LABEL org.opencontainers.image.version="$VERSION"
+LABEL org.opencontainers.image.description="A one-node OpenPBS for development and CI, not for production"
+RUN set -eux \
+ && dnf install -y dnf-plugins-core epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf install -y postgresql-server postgresql-contrib libpq python3 python3-libs \
+      tcl tk hwloc-libs libical libedit expat openssl-libs zlib cjson \
+      libX11 libXt libXext libXft libtool-ltdl hostname iproute procps-ng \
+      sudo which \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf
+COPY --from=build /opt/pbs /opt/pbs
+# Every library the build linked against must be here; say which is not.
+# hadolint ignore=DL4006
+RUN set -eu; \
+    missing=$(find /opt/pbs/bin /opt/pbs/sbin /opt/pbs/lib -type f -perm -u+x \
+        -exec ldd {} + 2>/dev/null | grep 'not found' | sort -u || true); \
+    if [ -n "$missing" ]; then echo "missing libraries:"; echo "$missing"; exit 1; fi
+COPY --chmod=0755 dev-pbs/setup.sh /usr/local/sbin/dev-cluster-setup
+COPY --chmod=0755 dev-pbs/entrypoint.sh /usr/local/sbin/dev-cluster-entrypoint
+COPY --chmod=0755 dev-pbs/healthchecks.sh /usr/local/bin/healthchecks
+RUN dev-cluster-setup
+ENV PATH=/opt/pbs/bin:$PATH
+HEALTHCHECK --interval=2s --timeout=2s --retries=90 \
+  CMD ["test", "-f", "/run/dev-cluster/ready"]
+ENTRYPOINT ["/usr/local/sbin/dev-cluster-entrypoint"]
+CMD ["sleep", "infinity"]

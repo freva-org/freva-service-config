@@ -10,6 +10,10 @@ on:
   push:
     branches:
       - '**'
+  # Every week the dev-* images are rebuilt from main, with the updates of
+  # their base image, under a new build tag (see "Extract version").
+  schedule:
+    - cron: '23 3 * * 1'
   workflow_dispatch:
     inputs:
       services:
@@ -51,6 +55,8 @@ jobs:
           set -euo pipefail
 
           # A service is every top level directory that ships a requirements.txt.
+          # Most are built from the shared Dockerfile; one with its own
+          # Containerfile (the dev-* images) from that.
           mapfile -t all_services < <(
             for f in */requirements.txt; do dirname "$f"; done | sort -u
           )
@@ -63,6 +69,11 @@ jobs:
           selected=()
 
           case "$EVENT" in
+            schedule)
+              for s in "${all_services[@]}"; do
+                [[ "$s" == dev-* ]] && selected+=("$s")
+              done
+              ;;
             workflow_dispatch)
               if [ -z "${INPUT_SERVICES// /}" ]; then
                 build_all=true
@@ -152,6 +163,24 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # A service with its own Containerfile is built from it, for the
+      # platforms its "# platforms:" line names (default: amd64 and arm64).
+      - name: Choose the build file
+        id: file
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          file=Dockerfile
+          platforms=linux/amd64,linux/arm64
+          if [ -f "$SERVICE/Containerfile" ]; then
+            file="$SERVICE/Containerfile"
+            named=$(sed -n 's/^#[[:space:]]*platforms:[[:space:]]*//p' "$file" | head -n1)
+            platforms=${named:-$platforms}
+          fi
+          echo "Building from $file for $platforms"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -172,12 +201,17 @@ jobs:
       # commit, YYYYMMDDHHMM>. Those tags never move, so a rebuild with other
       # packages (a pgvector bump, say) gets a new tag that deployments can
       # pin and the image updater can find. A rerun of the same commit
-      # produces the same tag.
+      # produces the same tag. The weekly rebuild takes the time of the run
+      # instead: same commit, new packages from the base image, new tag.
       - name: Extract version from image
         id: version
         run: |
           VERSION=$(sed 's/#.*//' ${{ matrix.service }}/requirements.txt | grep '=' | head -n 1 | cut -d = -f2 | tr -d '[:space:]')
-          BUILD=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
+          if [ "${GITHUB_EVENT_NAME}" = schedule ]; then
+            BUILD=$(date -u +%Y%m%d%H%M)
+          else
+            BUILD=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)
+          fi
           echo "Detected version: $VERSION, build tag: $VERSION-$BUILD"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "build=$VERSION-$BUILD" >> $GITHUB_OUTPUT
@@ -203,8 +237,8 @@ jobs:
         uses: docker/build-push-action@v4
         with:
           context: .
-          file: Dockerfile
-          platforms: linux/amd64,linux/arm64
+          file: ${{ steps.file.outputs.file }}
+          platforms: ${{ steps.file.outputs.platforms }}
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             SERVICE=${{ matrix.service }}
