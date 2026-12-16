@@ -11,6 +11,12 @@ those services are:
 - PostgreSQL with pgvector and Patroni
 - Keycloak Open ID Connect service via OpenLDAP federation
 
+and, for development and CI only, one-node workload managers (see
+[Dev schedulers](#dev-schedulers)):
+
+- Slurm (`freva-dev-slurm`)
+- OpenPBS (`freva-dev-pbs`)
+
 ### Building the containers images locally
 Use `./local-build.sh` to build all service images locally.
 Add the --check flag to run built-in healthchecks after the build.
@@ -159,6 +165,14 @@ typo does not quietly stop its updates. The logic is in
 python3 .github/workflows/.find-updates.py postgres
 ```
 
+Software that isn't on conda-forge names the GitHub repository whose tags
+are its releases (see the docstring of `.find-updates.py` for which tags
+count):
+
+```text
+slurm=24.11.7  # update: latest from github:SchedMD/slurm
+```
+
 ### Image tags
 
 The first pinned package of `requirements.txt` is the image's version. Each
@@ -172,7 +186,9 @@ image built on `main` is pushed as
 The first two move with every build, also when only other packages changed
 (a `pgvector` or Patroni bump keeps `:18.7`). The dated tag never moves:
 pin that one where it matters which build runs, e.g. in dkrz-deployments,
-whose image updater then sees every new build.
+whose image updater then sees every new build. The weekly rebuild of the
+`dev-*` images is dated with the time of the run, as it builds the same
+commit again.
 
 ### Auto-merge
 
@@ -224,6 +240,55 @@ Repository settings this relies on:
 The image build only runs on pushes, not on `pull_request` events, so pull
 requests from forks are not built automatically.
 
+
+## Dev schedulers
+
+`ghcr.io/freva-org/freva-dev-slurm` and `ghcr.io/freva-org/freva-dev-pbs`
+are one-node clusters in one container each, for testing software that
+submits jobs (jobgate, reflow). They are **not for production**: every
+container shares one munge key, nothing is confined by cgroups, and the
+images are amd64 only.
+
+| Image | Built from | Inside |
+| --- | --- | --- |
+| `freva-dev-slurm` | SchedMD's release tarball, as RPMs (`rpmbuild -ta`) on Rocky 9 | slurmctld, slurmd, slurmdbd with MariaDB, munge |
+| `freva-dev-pbs` | the OpenPBS release tag, `configure && make install` on Rocky 9 | server with its PostgreSQL, scheduler, comm, MoM |
+
+Both have the users `jane` (1001) and `joe` (1002) in the group `hpc`
+(2000), the default queue or partition, and accounting or job history so
+that finished jobs can be looked up. They start the cluster, then run the
+command, by default `sleep infinity`; `/run/dev-cluster/ready` exists once
+the node takes jobs (the image's `HEALTHCHECK` waits for it). `healthchecks`
+submits a job as jane and waits for it to finish, which is what
+`local-build.sh --check` runs.
+
+To build on them, e.g. for a project's own service user:
+
+- Add users to the group `hpc`: the Slurm image gives every member an
+  association in the account `hpc` at start, without one Slurm refuses
+  their jobs.
+- Put scripts into `/etc/dev-cluster/init.d/`: they run as root once the
+  node is up and before it reports ready (e.g. to create a shared output
+  folder in a mounted volume).
+
+Run one, as root in the container, under docker or rootless podman:
+
+```console
+docker run -d --name slurm ghcr.io/freva-org/freva-dev-slurm:latest
+docker exec slurm healthchecks
+```
+
+**Updates**, all merged without review (both services have `.automerge`;
+these are dev images):
+
+- The Slurm or OpenPBS version follows the newest release, major versions
+  included (`# update: latest from github:...`). The bump is built and the
+  job test run before it merges; a release that breaks the image leaves its
+  PR open.
+- Every Monday the images are rebuilt from `main` with the base image's
+  updates, under a new dated tag.
+- Projects should pin the dated tag and let Renovate (or Dependabot) bump
+  it.
 
 ## Production Usage
 > [!CAUTION]

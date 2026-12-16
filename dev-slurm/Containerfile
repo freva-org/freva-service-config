@@ -1,0 +1,58 @@
+# platforms: linux/amd64
+#
+# freva-dev-slurm: a one-node Slurm (slurmctld, slurmd, slurmdbd with
+# MariaDB, munge) in one container, for development and CI. Not for
+# production: every container of the image shares one munge key, and the
+# node runs without cgroups.
+#
+# Slurm comes from SchedMD's release tarball, built into RPMs as SchedMD
+# documents it (rpmbuild -ta). VERSION is the first line of requirements.txt;
+# docker-build.yml and local-build.sh pass it.
+#
+# Users: jane (1001) and joe (1002) in the group hpc (2000). Every user of
+# that group gets an association in the Slurm account hpc when the container
+# starts, so an image built on this one only has to add its own users to
+# hpc. Scripts in /etc/dev-cluster/init.d/ run, as root, once the node is up
+# and before it reports ready (/run/dev-cluster/ready).
+ARG BASE=docker.io/rockylinux/rockylinux:9
+
+FROM ${BASE} AS build
+ARG VERSION
+RUN set -eux \
+ && dnf install -y dnf-plugins-core epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf install -y rpm-build tar bzip2 \
+ && curl -fsSL -o "/tmp/slurm-${VERSION}.tar.bz2" \
+      "https://download.schedmd.com/slurm/slurm-${VERSION}.tar.bz2" \
+ && tar -xOjf "/tmp/slurm-${VERSION}.tar.bz2" "slurm-${VERSION}/slurm.spec" >/tmp/slurm.spec \
+ && dnf builddep -y /tmp/slurm.spec \
+ && rpmbuild -ta "/tmp/slurm-${VERSION}.tar.bz2" --define "_rpmdir /rpms"
+
+FROM ${BASE}
+ARG VERSION
+LABEL org.freva.service="dev-slurm"
+LABEL org.opencontainers.image.authors="DRKZ-CLINT"
+LABEL org.opencontainers.image.source="https://github.com/freva-org/freva-service-config"
+LABEL org.opencontainers.image.version="$VERSION"
+LABEL org.opencontainers.image.description="A one-node Slurm for development and CI, not for production"
+COPY --from=build /rpms/ /tmp/rpms/
+RUN set -eux \
+ && dnf install -y dnf-plugins-core epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf install -y \
+      /tmp/rpms/*/slurm-"${VERSION}"-*.rpm \
+      /tmp/rpms/*/slurm-slurmctld-"${VERSION}"-*.rpm \
+      /tmp/rpms/*/slurm-slurmd-"${VERSION}"-*.rpm \
+      /tmp/rpms/*/slurm-slurmdbd-"${VERSION}"-*.rpm \
+      munge mariadb-server sudo procps-ng hostname iproute \
+ && dnf clean all \
+ && rm -rf /tmp/rpms /var/cache/dnf
+COPY dev-slurm/slurm.conf.in dev-slurm/slurmdbd.conf /etc/slurm/
+COPY --chmod=0755 dev-slurm/setup.sh /usr/local/sbin/dev-cluster-setup
+COPY --chmod=0755 dev-slurm/entrypoint.sh /usr/local/sbin/dev-cluster-entrypoint
+COPY --chmod=0755 dev-slurm/healthchecks.sh /usr/local/bin/healthchecks
+RUN dev-cluster-setup
+HEALTHCHECK --interval=2s --timeout=2s --retries=60 \
+  CMD ["test", "-f", "/run/dev-cluster/ready"]
+ENTRYPOINT ["/usr/local/sbin/dev-cluster-entrypoint"]
+CMD ["sleep", "infinity"]
