@@ -29,9 +29,18 @@ CONF
 
 install -d /run/dev-cluster
 rm -f /run/dev-cluster/ready
+# PostgreSQL's socket and lock directory, as Rocky's libpq expects it. On a
+# host systemd-tmpfiles makes it at boot; a container has to.
+install -d -o postgres -g postgres -m 2775 /run/postgresql
 first=false
 [ -e /var/spool/pbs/datastore/PG_VERSION ] || first=true
-/opt/pbs/libexec/pbs_init.d start
+if ! /opt/pbs/libexec/pbs_init.d start; then
+    # The data service's own words are in its start log, not in the output.
+    for log in /var/spool/pbs/spool/db_start.log /var/spool/pbs/spool/db_errfile_*; do
+        [ -s "$log" ] && { echo "--- $log"; cat "$log"; }
+    done >&2
+    exit 1
+fi
 
 wait_until() {  # what, command...: up to 60 s
     local what=$1; shift
