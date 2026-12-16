@@ -17,8 +17,9 @@ install -d -o slurm -g slurm /var/spool/slurmctld /var/log/slurm /run/slurm
 install -d /var/spool/slurmd /etc/slurm /etc/dev-cluster/init.d
 install -d -o munge -g munge -m 0755 /run/munge
 # One key for every container of this image: fine for a dev image and
-# nowhere else.
-[ -s /etc/munge/munge.key ] || mungekey --create --force
+# nowhere else. Rocky 9's munge (0.5.13) has no mungekey yet; a key is
+# random bytes, 1024 of them as mungekey makes.
+[ -s /etc/munge/munge.key ] || dd if=/dev/urandom of=/etc/munge/munge.key bs=1024 count=1 status=none
 chown munge:munge /etc/munge/munge.key
 chmod 0400 /etc/munge/munge.key
 

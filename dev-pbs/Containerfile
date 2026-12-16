@@ -24,7 +24,7 @@ RUN set -eux \
       automake tar gzip hwloc-devel libX11-devel libXt-devel libedit-devel \
       libical-devel ncurses-devel perl postgresql-devel postgresql-contrib \
       python3-devel tcl-devel tk-devel swig expat-devel openssl-devel \
-      libXext-devel libXft-devel zlib-devel cjson-devel \
+      libXext-devel libXft-devel zlib-devel cjson-devel diffutils \
  && curl -fsSL "https://github.com/openpbs/openpbs/archive/refs/tags/v${VERSION}.tar.gz" \
       | tar -xz -C /tmp \
  && cd "/tmp/openpbs-${VERSION}" \
@@ -43,7 +43,7 @@ LABEL org.opencontainers.image.description="A one-node OpenPBS for development a
 RUN set -eux \
  && dnf install -y dnf-plugins-core epel-release \
  && dnf config-manager --set-enabled crb \
- && dnf install -y postgresql-server postgresql-contrib python3 python3-libs \
+ && dnf install -y postgresql-server postgresql-contrib libpq python3 python3-libs \
       tcl tk hwloc-libs libical libedit expat openssl-libs zlib cjson \
       libX11 libXt libXext libXft libtool-ltdl hostname iproute procps-ng \
       sudo which \
