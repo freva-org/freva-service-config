@@ -79,9 +79,11 @@ if $first; then
     qmgr "set server scheduler_iteration = 5"
 fi
 
-# Not `pbsnodes | grep -q`: grep stops at the first match, pbsnodes dies of
-# SIGPIPE, and with pipefail the node never counts as free.
-node_free() { [[ $(/opt/pbs/bin/pbsnodes "$host") == *"state = free"* ]]; }
+# -v: by node name. Without it pbsnodes looks the name up as a *host*, and
+# the MoM reports its host as whatever its address resolves to: under
+# rootless podman (pasta) that is the host machine, so the lookup finds no
+# node, even when the node is free.
+node_free() { [[ $(/opt/pbs/bin/pbsnodes -v "$host") == *"state = free"* ]]; }
 if ! (wait_until "the node $host" node_free); then
     {
         /opt/pbs/bin/pbsnodes -a
