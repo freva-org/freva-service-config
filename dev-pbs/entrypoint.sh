@@ -79,7 +79,9 @@ if $first; then
     qmgr "set server scheduler_iteration = 5"
 fi
 
-node_free() { /opt/pbs/bin/pbsnodes "$host" | grep -q "state = free"; }
+# Not `pbsnodes | grep -q`: grep stops at the first match, pbsnodes dies of
+# SIGPIPE, and with pipefail the node never counts as free.
+node_free() { [[ $(/opt/pbs/bin/pbsnodes "$host") == *"state = free"* ]]; }
 if ! (wait_until "the node $host" node_free); then
     {
         /opt/pbs/bin/pbsnodes -a
