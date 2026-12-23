@@ -315,6 +315,18 @@ couple of dummy users:
 - uid: lisajones, password: lisajones123, mail: lisa@example.com
 - uid: bobsmith, password: bobsmith123, mail: bob@existing.com
 
+### Versions in production
+`keycloak/images/requirements.txt` pins the Keycloak, PostgreSQL and Caddy
+versions of `freva-keycloak.cloud.dkrz.de`. The daily updater opens a PR when
+there are newer ones, and `keycloak/tests/run.sh` tests the upgrade with the
+*freva* realm: it starts the versions of `main`, then the new ones on the same
+database, and logs in through the API and the login page. It does not test the
+login theme of production.
+
+These PRs are never merged automatically. Merging one releases it: the next run
+of `update-keycloak` on the host installs these versions. Major versions need
+manual steps on the host, which `update-keycloak` refuses to do by itself.
+
 ### Backup of data
 If you need a simple backup functionality, you can add the `daily_backup.sh`
 script in the same manner.

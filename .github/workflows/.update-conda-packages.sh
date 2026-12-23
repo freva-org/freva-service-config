@@ -30,7 +30,8 @@ failed=0
 # One pull request per service, for every pinned package that has a newer
 # version, by the rules in .find-updates.py (a "# update: ..." comment per
 # line; without one only the first line of requirements.txt is updated).
-for req_file in */requirements.txt; do
+# keycloak/images holds the versions of upstream images; it is not a service.
+for req_file in */requirements.txt keycloak/images/requirements.txt; do
   [ -f "$req_file" ] || continue
   service=$(dirname "$req_file")
 
@@ -49,14 +50,16 @@ for req_file in */requirements.txt; do
   [[ -z "$bumps" ]] && continue
 
   mapfile -t lines <<< "$bumps"
-  if [[ ${#lines[@]} -eq 1 ]]; then
+  if [[ ${#lines[@]} -eq 1 && "$service" != */* ]]; then
     IFS=$'\t' read -r file pkg old_version latest_version <<< "${lines[0]}"
     # The branch name of a single bump is the one the updater always used,
     # so an open PR from before is still recognised.
     BRANCH="bump-${pkg}-${old_version}-${latest_version}"
     PR_TITLE="⬆️ bump ${pkg}: ${old_version} → ${latest_version}"
   else
-    BRANCH="bump-${service}-$(printf '%s' "$bumps" | sha1sum | cut -c1-8)"
+    # For keycloak/images also with a single bump: its postgresql would
+    # otherwise share a branch with the postgres service.
+    BRANCH="bump-${service//\//-}-$(printf '%s' "$bumps" | sha1sum | cut -c1-8)"
     PR_TITLE="⬆️ bump ${service}: $(printf '%s\n' "${lines[@]}" | awk -F'\t' '{printf "%s%s %s → %s", (NR>1 ? ", " : ""), $2, $3, $4}')"
   fi
   PR_BODY="This PR updates **${service}**:"$'\n\n'"| Package | File | From | To |"$'\n'"| --- | --- | --- | --- |"
