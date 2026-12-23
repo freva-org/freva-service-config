@@ -2,6 +2,6 @@
 # host reads them from main, so merging a change here is what releases it.
 # These are upstream images, nothing is built here.
 
-keycloak=26.8.3    # update: latest from github:keycloak/keycloak
+keycloak=26.8.4    # update: latest from github:keycloak/keycloak
 postgresql=18.7    # update: minor
 caddy=2.11.9       # update: latest from github:caddyserver/caddy
