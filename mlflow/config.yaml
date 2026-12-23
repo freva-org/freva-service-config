@@ -1,0 +1,9 @@
+---
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# GitHub users to ask besides the maintainers in ../config.yaml.
+reviewers:
+  - eplesiat
+changelog:
+  mlflow:
+    github: mlflow/mlflow
+    file: https://raw.githubusercontent.com/mlflow/mlflow/master/CHANGELOG.md

@@ -42,6 +42,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # A mistake there would leave the updater's PRs without reviewers.
+      - name: Check config.yaml
+        run: |
+          python3 -c 'import yaml' || python3 -m pip install --user --break-system-packages pyyaml
+          python3 .github/workflows/.changelog.py check
+
       - name: Determine services to build
         id: detect
         env:
@@ -100,7 +106,10 @@ jobs:
                 echo "No usable base commit, building everything."
                 build_all=true
               else
-                changed=$(git diff --name-only "$base" "$GITHUB_SHA")
+                # WHATS_NEW.md and config.yaml are not part of the images:
+                # editing them alone builds nothing.
+                changed=$(git diff --name-only "$base" "$GITHUB_SHA" -- . \
+                            ':(exclude,glob)**/WHATS_NEW.md' ':(exclude,glob)**/config.yaml')
                 echo "Changed files:"; echo "$changed" | sed 's/^/  /'
                 if grep -qE "$shared_regex" <<< "$changed"; then
                   echo "Shared build files changed, building everything."
@@ -339,3 +348,52 @@ jobs:
           # changed after this check, so only the tested commit lands.
           gh pr merge "$number" --merge --match-head-commit "$TESTED_SHA"
           echo "Merged PR #$number at $TESTED_SHA."
+
+  # A bump PR that should have merged itself but failed its build or tests:
+  # ask the people the updater named in it (from config.yaml) for a review,
+  # once, unless somebody has looked at it already.
+  ask-for-review:
+    name: Ask for a review
+    needs: [ci-result, automerge]
+    if: >-
+      !cancelled() &&
+      github.event_name == 'push' &&
+      github.ref_name != github.event.repository.default_branch &&
+      startsWith(github.ref_name, 'bump-') &&
+      (needs.ci-result.result == 'failure' || needs.automerge.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get freva bot token
+        id: bot
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.FREVA_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.FREVA_BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Request the reviews
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          number=$(gh pr list --head "$BRANCH" --state open --label automerge \
+                     --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            echo "No open automerge PR for $BRANCH."
+            exit 0
+          fi
+          busy=$(gh api "repos/$GH_REPO/pulls/$number" --jq '.requested_reviewers | length')
+          busy+=$(gh api --paginate "repos/$GH_REPO/pulls/$number/reviews" \
+                    --jq '.[] | select(.user.type != "Bot") | .id')
+          if [ "$busy" != 0 ]; then
+            echo "Somebody has been asked or has reviewed PR #$number already."
+            exit 0
+          fi
+          for person in $(gh api "repos/$GH_REPO/pulls/$number" --jq '.body // ""' |
+                            sed -n 's/^<!-- reviewers: \([A-Za-z0-9 -]*\) -->\r\{0,1\}$/\1/p' | head -n 1); do
+            echo "Asking $person for a review."
+            gh api --method POST "repos/$GH_REPO/pulls/$number/requested_reviewers" \
+              -f "reviewers[]=$person" --silent || echo "::warning::Could not ask $person."
+          done

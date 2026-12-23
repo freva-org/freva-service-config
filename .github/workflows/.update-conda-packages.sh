@@ -92,6 +92,23 @@ for req_file in */requirements.txt keycloak/images/requirements.txt; do
   # Create the branch; it takes the rewritten files along.
   git switch -c "$BRANCH"
 
+  # The release notes: an entry per package in <service>/WHATS_NEW.md, and
+  # the same text for the PR. Never a reason to hold back the update.
+  if notes=$(printf '%s\n' "$bumps" | python3 "$HERE/.changelog.py" whats-new "$service"); then
+    PR_BODY+=$'\n\n'"$notes"
+    git add "$service/WHATS_NEW.md"
+  else
+    echo "::error::Could not write the release notes of $service, see above"
+    failed=1
+    git checkout -q -- "$service/WHATS_NEW.md" 2>/dev/null || rm -f "$service/WHATS_NEW.md"
+    PR_BODY+=$'\n\n'"⚠️ The release notes could not be written, see the log of the update run."
+  fi
+
+  # Whom to ask for a review (config.yaml). docker-build.yml reads the comment
+  # when a PR that should merge itself fails its tests.
+  reviewers=$(python3 "$HERE/.changelog.py" reviewers "$service") || failed=1
+  PR_BODY+=$'\n\n'"<!-- reviewers: ${reviewers} -->"
+
   git config user.name "conda-bot"
   git config user.email "bot@conda-updater"
   git commit -qam "$PR_TITLE"
@@ -105,6 +122,7 @@ for req_file in */requirements.txt keycloak/images/requirements.txt; do
     --base main)
   echo "📬 Created $pr_url"
 
+  ask=1  # unless it merges itself
   if [[ "$AUTOMERGE" -eq 1 ]]; then
     if [[ -z "${BOT_TOKEN:-}" ]]; then
       echo "⚠️  ${service}/.automerge exists but BOT_TOKEN is not set, leaving $pr_url for review"
@@ -122,9 +140,21 @@ for req_file in */requirements.txt keycloak/images/requirements.txt; do
       GH_TOKEN="$BOT_TOKEN" gh pr review "$pr_url" --approve \
         --body "Automatic version bump for \`${service}\`, approved because \`${service}/.automerge\` exists. It is merged once CI passes." \
         || echo "⚠️  Could not approve $pr_url"
-      GH_TOKEN="$BOT_TOKEN" gh pr edit "$pr_url" --add-label automerge \
-        || echo "⚠️  Could not label $pr_url for auto-merge"
+      if GH_TOKEN="$BOT_TOKEN" gh pr edit "$pr_url" --add-label automerge; then
+        ask=0
+      else
+        echo "⚠️  Could not label $pr_url for auto-merge"
+      fi
     fi
+  fi
+
+  # One by one: a name GitHub refuses must not keep the others from being
+  # asked.
+  if [[ "$ask" -eq 1 ]]; then
+    for person in $reviewers; do
+      gh api --method POST "repos/{owner}/{repo}/pulls/${pr_url##*/}/requested_reviewers" \
+        -f "reviewers[]=$person" --silent || echo "::warning::Could not ask $person to review $pr_url"
+    done
   fi
 
   # Switch back to main and clean up

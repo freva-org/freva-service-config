@@ -1,0 +1,12 @@
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# GitHub users to ask besides the maintainers in ../config.yaml.
+reviewers: []
+changelog:
+  postgresql:
+    url: "https://www.postgresql.org/docs/release/{version}/"
+  # Its GitHub releases have no text.
+  patroni:
+    file: https://raw.githubusercontent.com/patroni/patroni/master/docs/releases.rst
+    url: https://patroni.readthedocs.io/en/latest/releases.html
+  pgvector:
+    file: https://raw.githubusercontent.com/pgvector/pgvector/master/CHANGELOG.md

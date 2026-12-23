@@ -1,0 +1,8 @@
+---
+# GitHub users the update bot asks for a review when one of its pull requests
+# does not merge itself. More people for one service: "reviewers" in the
+# service's own config.yaml. See "Reviewers" in the README.
+maintainers:
+  - antarcticrainforest
+  - tropicrainforest
+  - mannreis

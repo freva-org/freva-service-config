@@ -1,0 +1,5 @@
+---
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# OpenPBS's notes are set by its pin.
+# GitHub users to ask besides the maintainers in ../config.yaml.
+reviewers: []
