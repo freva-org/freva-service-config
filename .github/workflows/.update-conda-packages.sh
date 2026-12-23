@@ -92,6 +92,17 @@ for req_file in */requirements.txt keycloak/images/requirements.txt; do
   # Create the branch; it takes the rewritten files along.
   git switch -c "$BRANCH"
 
+  # The release notes: an entry per package in <service>/WHATS_NEW.md, and
+  # the same text for the PR. Never a reason to hold back the update.
+  if notes=$(printf '%s\n' "$bumps" | python3 "$HERE/.changelog.py" whats-new "$service"); then
+    PR_BODY+=$'\n\n'"$notes"
+    git add "$service/WHATS_NEW.md"
+  else
+    echo "::warning::Could not write the release notes of $service, see above"
+    git checkout -q -- "$service/WHATS_NEW.md" 2>/dev/null || rm -f "$service/WHATS_NEW.md"
+    PR_BODY+=$'\n\n'"⚠️ The release notes could not be written, see the log of the update run."
+  fi
+
   git config user.name "conda-bot"
   git config user.email "bot@conda-updater"
   git commit -qam "$PR_TITLE"

@@ -100,7 +100,9 @@ jobs:
                 echo "No usable base commit, building everything."
                 build_all=true
               else
-                changed=$(git diff --name-only "$base" "$GITHUB_SHA")
+                # WHATS_NEW.md is not part of the images: editing it alone
+                # builds nothing.
+                changed=$(git diff --name-only "$base" "$GITHUB_SHA" -- . ':(exclude,glob)**/WHATS_NEW.md')
                 echo "Changed files:"; echo "$changed" | sed 's/^/  /'
                 if grep -qE "$shared_regex" <<< "$changed"; then
                   echo "Shared build files changed, building everything."

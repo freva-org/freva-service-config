@@ -173,6 +173,38 @@ count):
 slurm=24.11.7  # update: latest from github:SchedMD/slurm
 ```
 
+### Release notes
+
+Every bump adds an entry to `<service>/WHATS_NEW.md` with the upstream notes
+of all versions in between, newest first; the pull request shows the same
+text. The file is created with the first bump. Add an entry by hand for other
+changes that matter to whoever runs the image:
+
+```markdown
+## 2026-12-23: PostgreSQL runs with another user ID (major)
+
+What to do about it.
+```
+
+dkrz-deployments reads the file: its bot shows the entries added between two
+builds in the pull request that rolls out the new one. A heading that ends in
+`(major)`, as the updater writes it when the first number of a version
+changes, makes that pull request wait for a review. Editing the file does not
+rebuild the image.
+
+Where the notes come from is set per package in
+`.github/changelog-sources.ini`: GitHub releases, then a changelog file, or
+else a link. A pin with `from github:owner/repo` needs no section there. If
+nothing is found, the entry and the log of the run say so, and the bump goes
+ahead. To try a source out:
+
+```console
+python3 .github/workflows/.changelog.py show patroni 4.1.6 5.0.0
+```
+
+`.changelog.py` is the same file as `.github/scripts/changelog.py` in
+dkrz-deployments, where its tests are: change both.
+
 ### Image tags
 
 The first pinned package of `requirements.txt` is the image's version. Each

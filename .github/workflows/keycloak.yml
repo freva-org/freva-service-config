@@ -9,6 +9,7 @@ on:
       - '**'
     paths:
       - 'keycloak/**'
+      - '!keycloak/**/WHATS_NEW.md'
       - 'tests/lib.sh'
       - '.github/workflows/keycloak.yml'
   workflow_dispatch:
