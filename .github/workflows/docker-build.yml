@@ -42,7 +42,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # A mistake there would leave the updater's PRs without reviewers.
+      # Every service needs one. A mistake there would leave the updater's PRs
+      # without reviewers or release notes.
       - name: Check config.yaml
         run: |
           python3 -c 'import yaml' || python3 -m pip install --user --break-system-packages pyyaml

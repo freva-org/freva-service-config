@@ -224,8 +224,14 @@ work. They are asked when the PR is opened, or, for a service with
 else, set *Watch → Custom* on GitHub without *Pull requests*: a requested
 review is notified all the same.
 
-The build checks both kinds of file (`.changelog.py check`). Editing them
-does not rebuild an image.
+The build checks both kinds of file (`.changelog.py check`) and fails if
+
+- the top-level `config.yaml` is missing or names no maintainers;
+- a directory with a `requirements.txt` has no `config.yaml`;
+- a package that the bot updates has no changelog source;
+- a file has an unknown key or a name that is no GitHub user name.
+
+Editing them does not rebuild an image.
 
 ### Image tags
 

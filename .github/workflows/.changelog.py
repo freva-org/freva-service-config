@@ -13,7 +13,8 @@ Change this file in both:
                                          into SERVICE/WHATS_NEW.md and print
                                          the section for the pull request
     changelog.py reviewers SERVICE       whom to ask for a review
-    changelog.py check                   is the configuration valid?
+    changelog.py check                   is the configuration valid, and is
+                                         anything missing?
 
 The configuration is services.yml where there is one (dkrz-deployments), with
 the keys of a service in its entry. Otherwise (freva-service-config) it is
@@ -55,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import pathlib
@@ -653,6 +655,39 @@ def pin_source(path: pathlib.Path, name: str) -> dict[str, str] | None:
     return None
 
 
+def missing(root: pathlib.Path, config: Config) -> list[str]:
+    """What the configuration should say but does not. Only "check" complains:
+    an update never waits for it."""
+    problems = []
+    if not config.maintainers:
+        file = "services.yml" if (root / "services.yml").is_file() else "config.yaml"
+        problems.append(f"{file}: no maintainers, so nobody is asked for a review")
+    if (root / "services.yml").is_file():
+        return problems  # docs.py checks the entries, update-images.py --list the images
+    for requirements in sorted(root.glob("**/requirements.txt")):
+        directory = requirements.parent.relative_to(root).as_posix()
+        if not requirements.with_name("config.yaml").is_file():
+            problems.append(f"{directory}/config.yaml is missing (reviewers and changelog, see the README)")
+        for file, name in updated_pins(requirements.parent):
+            if name not in config.sources and pin_source(file, name) is None:
+                problems.append(f"{directory}/config.yaml: no changelog source for {name}, which the bot updates")
+    return problems
+
+
+def updated_pins(service: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
+    """The pins of a service that .find-updates.py moves, by its own rules."""
+    path = pathlib.Path(__file__).with_name(".find-updates.py")
+    if not path.is_file():
+        return []
+    spec = importlib.util.spec_from_file_location("find_updates", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["find_updates"] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    pins = module.read_pins(service / "requirements.txt", "conda")
+    pins += module.read_pins(service / "pip-requirements.txt", "pip")
+    return [(pin.file, pin.name) for pin in pins if pin.rule != "no"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -664,18 +699,23 @@ def main() -> int:
     whats_new.add_argument("service", type=pathlib.Path)
     reviewers = commands.add_parser("reviewers", help="whom to ask for a review")
     reviewers.add_argument("service", type=pathlib.Path)
-    commands.add_parser("check", help="is the configuration valid?")
+    commands.add_parser("check", help="is the configuration valid and complete?")
     args = parser.parse_args()
 
-    root = subprocess.run(
+    top = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], check=False, capture_output=True, text=True
     ).stdout.strip()
+    root = pathlib.Path(top or ".")
+    mark = "::error::" if os.environ.get("GITHUB_ACTIONS") else "❌ "
     try:
-        config = read_config(pathlib.Path(root or "."))
+        config = read_config(root)
     except ConfigError as exc:
-        print(f"{'::error::' if os.environ.get('GITHUB_ACTIONS') else '❌ '}{exc}".replace("\n", " "), file=sys.stderr)
+        print(f"{mark}{exc}".replace("\n", " "), file=sys.stderr)
         return 1
     if args.command == "check":
+        if problems := missing(root, config):
+            print("\n".join(mark + problem for problem in problems), file=sys.stderr)
+            return 1
         print(f"✅ {len(config.sources)} changelog sources, maintainers: {', '.join(config.maintainers) or 'nobody'}")
         return 0
     if args.command == "reviewers":
