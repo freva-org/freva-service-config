@@ -1,0 +1,7 @@
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# GitHub users to ask besides the maintainers in ../config.yaml.
+reviewers: []
+changelog:
+  # Overrides the "from github:" of its pin: the notes are in a file.
+  slurm:
+    file: "https://raw.githubusercontent.com/SchedMD/slurm/slurm-{major}.{minor}/CHANGELOG/slurm-{major}.{minor}.md"

@@ -1,0 +1,6 @@
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# GitHub users to ask besides the maintainers in ../config.yaml.
+reviewers: []
+changelog:
+  redis-server:
+    file: "https://raw.githubusercontent.com/redis/redis/{major}.{minor}/00-RELEASENOTES"

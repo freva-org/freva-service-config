@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""What changed upstream between two versions, for the update bots' PRs.
+"""What changed upstream between two versions, and who reviews the update:
+the part the update bots of two repositories share.
 
-The same file is used by two repositories; change it in both:
+Change this file in both:
 
     freva-service-config   .github/workflows/.changelog.py
     dkrz-deployments       .github/scripts/changelog.py
@@ -11,17 +12,29 @@ The same file is used by two repositories; change it in both:
                                          prints them: put an entry for each
                                          into SERVICE/WHATS_NEW.md and print
                                          the section for the pull request
+    changelog.py reviewers SERVICE       whom to ask for a review
+    changelog.py check                   is the configuration valid?
 
-Where the notes of a package or image come from is set in
-.github/changelog-sources.ini, one section per name:
+The configuration is services.yml where there is one (dkrz-deployments), with
+the keys of a service in its entry. Otherwise (freva-service-config) it is
+config.yaml in the top directory for the maintainers and config.yaml in each
+service's directory for the rest:
 
-    [docker.io/litellm/litellm]
-    github = BerriAI/litellm
+    maintainers: [octocat]             asked about every service
+
+    reviewers: [hubot]                 asked about this service, too
+    changelog:                         where release notes come from, by
+      docker.io/litellm/litellm:       package or image
+        github: BerriAI/litellm
+
+People are GitHub user names with access to the repository. A changelog
+source counts for the whole repository, so an image that two services use
+needs one only once. Its keys:
 
     github     owner/repo: the notes of its GitHub releases
-    changelog  a plain changelog file (Markdown, reST or text, not HTML) with
+    file       a plain changelog file (Markdown, reST or text, not HTML) with
                a heading per version; used for the versions without a release
-    prereleases  "yes" if that file lists changes under the release
+    prereleases  true if that file lists changes under the release
                candidates only (Zabbix); they then count to the release
     url        a page for people; linked, never fetched
     whats_new  owner/repo/service: an image built in that repository, whose
@@ -29,18 +42,18 @@ Where the notes of a package or image come from is set in
                was built from; the entries added to the service's
                WHATS_NEW.md in between are the notes
 
-changelog and url may contain {version}, {major}, {minor}, {patch}, {dashed}
+file and url may contain {version}, {major}, {minor}, {patch}, {dashed}
 (9-7-4) of the new version, {old} and {new} (the tags as they are) and
 {old_hash} and {new_hash} (a commit hash at the end of the tags).
 
 Nothing here stops an update: what cannot be found or fetched is said in the
-notes and logged as a warning. Standard library only, Python 3.9 or newer.
+notes and logged as a warning. Python 3.9 or newer; reading the configuration
+needs PyYAML.
 """
 
 from __future__ import annotations
 
 import argparse
-import configparser
 import datetime
 import json
 import os
@@ -53,8 +66,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
-SOURCES = pathlib.Path(".github/changelog-sources.ini")
-KEYS = {"github", "changelog", "prereleases", "url", "whats_new"}
+KEYS = {"github", "file", "prereleases", "url", "whats_new"}
+USER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 FILE = "WHATS_NEW.md"
 HEADER = """# What's new
 
@@ -388,22 +401,86 @@ def clip(text: str, limit: int) -> str:
 
 # --- putting it together ----------------------------------------------------
 
-def read_sources(path: pathlib.Path) -> dict[str, dict[str, str]]:
-    parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
-    if path.is_file():
-        parser.read_string(path.read_text(encoding="utf-8"))
-    sources = {name: dict(parser[name]) for name in parser.sections()}
-    for name, source in sources.items():
+class ConfigError(Exception):
+    """The configuration says something this script does not understand."""
+
+
+@dataclass
+class Config:
+    maintainers: list[str] = field(default_factory=list)
+    reviewers: dict[str, list[str]] = field(default_factory=dict)  # by service
+    sources: dict[str, dict[str, str]] = field(default_factory=dict)  # by package or image
+
+    def ask(self, *services: str) -> list[str]:
+        """The maintainers, then the reviewers of the services, once each."""
+        people = [*self.maintainers, *(p for s in services for p in self.reviewers.get(s, []))]
+        return list({person.lower(): person for person in reversed(people)}.values())[::-1]
+
+
+def people_in(value: object, where: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) and USER.fullmatch(v) for v in value):
+        raise ConfigError(f"{where}: not a list of GitHub user names (teams do not work)")
+    return value
+
+
+def sources_in(value: object, where: str) -> dict[str, dict[str, str]]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where}: not a mapping of names to sources")
+    for name, source in value.items():
+        if not isinstance(source, dict) or not source:
+            raise ConfigError(f"{where}: {name}: needs one of {', '.join(sorted(KEYS))}")
         if unknown := set(source) - KEYS:
-            raise SystemExit(f"{path}: [{name}]: unknown {sorted(unknown)}, use {sorted(KEYS)}")
-    return sources
+            raise ConfigError(f"{where}: {name}: unknown {', '.join(map(str, unknown))}; use {', '.join(sorted(KEYS))}")
+        if not all(isinstance(v, bool if k == "prereleases" else str) for k, v in source.items()):
+            raise ConfigError(f"{where}: {name}: prereleases is true or false, the others are text")
+    return value
+
+
+def read_config(root: pathlib.Path) -> Config:
+    import yaml  # here, so that what needs no configuration needs no PyYAML
+
+    def load(path: pathlib.Path, allowed: set[str]) -> dict:
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            raise ConfigError(f"{path.relative_to(root)}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ConfigError(f"{path.relative_to(root)}: not a mapping")
+        if unknown := set(data) - allowed:
+            raise ConfigError(f"{path.relative_to(root)}: unknown {', '.join(map(str, unknown))}")
+        return data
+
+    entries: list[tuple[str, str, dict]] = []  # service, where it is set, its keys
+    if (root / "services.yml").is_file():
+        top = load(root / "services.yml", {"maintainers", "services"})
+        where = "services.yml"
+        entries = [(e["name"], f"services.yml: {e['name']}", e) for e in top.get("services") or []]
+    else:
+        where = "config.yaml"
+        top = load(root / where, {"maintainers"}) if (root / where).is_file() else {}
+        for path in sorted(root.glob("**/requirements.txt")):
+            file = path.with_name("config.yaml")
+            if file.is_file() and file.parent != root:
+                name = file.parent.relative_to(root).as_posix()
+                entries.append((name, f"{name}/config.yaml", load(file, {"reviewers", "changelog"})))
+    config = Config(people_in(top.get("maintainers"), f"{where}: maintainers"))
+    for service, where, entry in entries:
+        config.reviewers[service] = people_in(entry.get("reviewers"), f"{where}: reviewers")
+        for name, source in sources_in(entry.get("changelog"), f"{where}: changelog").items():
+            if config.sources.setdefault(name, source) != source:
+                raise ConfigError(f"{where}: changelog: {name} has another source elsewhere; keep one")
+    return config
 
 
 def lookup(name: str, old: str, new: str, source: dict[str, str] | None) -> Notes:
     """The notes of every version after *old* up to *new*."""
     notes = Notes(f"{name} {old} → {new}" + (" (major)" if is_major(old, new) else ""))
     if not source:
-        notes.problems.append(f"No changelog source for `{name}` in `{SOURCES}`.")
+        notes.problems.append(f"No changelog source configured for `{name}`.")
         return notes
     if "url" in source:
         notes.url = expand(source["url"], old, new)
@@ -422,22 +499,22 @@ def lookup(name: str, old: str, new: str, source: dict[str, str] | None) -> Note
         notes.failed = True
         notes.problems.append(f"Lookup failed: {exc}")
     complete = found and all(found.values()) and any(v[: len(new_v)] == new_v for v in found)
-    if "changelog" in source and not complete:
+    if "file" in source and not complete:
         try:
-            url = expand(source["changelog"], old, new)
+            url = expand(source["file"], old, new)
             text = fetch(url) if url else None
             if text is None:
-                notes.problems.append(f"The changelog file {url or source['changelog']} does not exist.")
+                notes.problems.append(f"The changelog file {url or source['file']} does not exist.")
             else:
                 notes.url = notes.url or url
-                candidates = source.get("prereleases") == "yes"
+                candidates = bool(source.get("prereleases"))
                 for version, section in file_notes(text, url or "", old_v, new_v, candidates).items():
                     found[version] = found.get(version) or section
         except Unavailable as exc:
             notes.failed = True
             notes.problems.append(f"Lookup failed: {exc}")
 
-    looked = "github" in source or "changelog" in source
+    looked = "github" in source or "file" in source
     if looked and not notes.failed and not any(v[: len(new_v)] == new_v or new_v[: len(v)] == v for v in found):
         found[new_v] = ""
     if missing := [dotted(v) for v in sorted(found) if not found[v]]:
@@ -536,6 +613,12 @@ def section(notes: list[Notes]) -> str:
     return "\n".join([*out, END])
 
 
+def reviewers_mark(people: list[str]) -> str:
+    """Whom to ask, kept in a pull request's text for the workflow that finds
+    out later that it cannot merge it."""
+    return f"<!-- reviewers: {' '.join(people)} -->"
+
+
 def put_section(body: str, new: str) -> str:
     """A pull request's text with its changelog section replaced or added."""
     start = BEGIN.search(body)
@@ -579,12 +662,26 @@ def main() -> int:
     show.add_argument("new")
     whats_new = commands.add_parser("whats-new", help=f"add entries to SERVICE/{FILE}")
     whats_new.add_argument("service", type=pathlib.Path)
+    reviewers = commands.add_parser("reviewers", help="whom to ask for a review")
+    reviewers.add_argument("service", type=pathlib.Path)
+    commands.add_parser("check", help="is the configuration valid?")
     args = parser.parse_args()
 
     root = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], check=False, capture_output=True, text=True
     ).stdout.strip()
-    sources = read_sources(pathlib.Path(root or ".") / SOURCES)
+    try:
+        config = read_config(pathlib.Path(root or "."))
+    except ConfigError as exc:
+        print(f"{'::error::' if os.environ.get('GITHUB_ACTIONS') else '❌ '}{exc}".replace("\n", " "), file=sys.stderr)
+        return 1
+    if args.command == "check":
+        print(f"✅ {len(config.sources)} changelog sources, maintainers: {', '.join(config.maintainers) or 'nobody'}")
+        return 0
+    if args.command == "reviewers":
+        print(" ".join(config.ask(args.service.as_posix())))
+        return 0
+    sources = config.sources
     if args.command == "show":
         notes = for_bump(args.name, args.old, args.new, sources)
     else:

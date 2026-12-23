@@ -1,0 +1,6 @@
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# GitHub users to ask besides the maintainers in ../config.yaml.
+reviewers: []
+changelog:
+  mongodb:
+    url: "https://www.mongodb.com/docs/manual/release-notes/{major}.{minor}/"

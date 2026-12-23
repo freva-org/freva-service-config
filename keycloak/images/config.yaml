@@ -1,0 +1,4 @@
+# For the update bot, see "Reviewers" and "Release notes" in the README.
+# PostgreSQL's notes are set in postgres/, Keycloak's and Caddy's by their pins.
+# GitHub users to ask besides the maintainers in ../../config.yaml.
+reviewers: []

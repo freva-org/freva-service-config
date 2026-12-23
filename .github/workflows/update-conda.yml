@@ -34,6 +34,9 @@ jobs:
           token: ${{ steps.bot.outputs.token }}
           fetch-depth: 0  # Required for PRs
 
+      - name: 🛠 Make sure PyYAML is there
+        run: python3 -c 'import yaml' || python3 -m pip install --user --break-system-packages pyyaml
+
       - name: 🛠 Install micromamba
         uses: mamba-org/setup-micromamba@v1
         with:
