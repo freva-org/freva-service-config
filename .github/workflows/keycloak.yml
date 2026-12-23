@@ -1,0 +1,35 @@
+name: Test Keycloak versions
+
+# Tests the versions in keycloak/images/requirements.txt. The images come from
+# upstream, so this is separate from docker-build.yml, which builds ours.
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'keycloak/**'
+      - 'tests/lib.sh'
+      - '.github/workflows/keycloak.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: Keycloak upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the test starts from the versions on main
+
+      - name: Upgrade test with the freva realm
+        run: bash keycloak/tests/run.sh

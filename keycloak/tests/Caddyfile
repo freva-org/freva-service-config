@@ -1,0 +1,13 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://localhost {
+	tls /certs/cert.pem /certs/key.pem
+	reverse_proxy https://keycloak:8443 {
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+}
