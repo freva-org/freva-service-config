@@ -1,4 +1,4 @@
-minute, minutes, min => 1min
+minute, minutes => 1min
 1minpt, pt1min, minute_pt, pt_minutes => 1minpt
 2minute, 2minutes, 2min => 2min
 2minpt, pt2min, minute2_pt, pt_2minutes => 2minpt
