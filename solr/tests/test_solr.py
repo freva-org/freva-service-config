@@ -271,6 +271,40 @@ def verify() -> None:
 
     check("write a new record", write_new_record)
 
+    def synonyms_unambiguous() -> str:
+        # Every field shares synonyms.txt. A word on the left of two rules is
+        # indexed as both targets: "min" (minimum) showed up as "1min" too.
+        core = "synonyms_check"
+        solr(
+            "/admin/cores",
+            {"action": "CREATE", "name": core, "instanceDir": core, "configSet": CONFIGSET},
+        )
+        try:
+            docs = []
+            for i, (agg, freq) in enumerate([("min", "day"), ("minimum", "day"), ("max", "minute")]):
+                path = f"/work/ci/synonyms-{i}.nc"
+                docs.append(
+                    {**DOCS[0], "file": path, "uri": f"file://{path}", "file_name": f"synonyms-{i}.nc",
+                     "time_aggregation": agg, "time_frequency": freq}
+                )
+            index(core, docs)
+            result = solr(
+                f"/{core}/select",
+                {"q": "*:*", "rows": 0, "facet": "true", "facet.mincount": 1,
+                 "facet.field": ["time_aggregation", "time_frequency"]},
+            )
+            fields = result["facet_counts"]["facet_fields"]
+            got = {k: dict(zip(v[::2], v[1::2], strict=True)) for k, v in fields.items()}
+            wanted = {"time_aggregation": {"min": 2, "max": 1}, "time_frequency": {"1day": 2, "1min": 1}}
+            return expect(got, wanted, "facets of min, minimum and minute")
+        finally:
+            solr(
+                "/admin/cores",
+                {"action": "UNLOAD", "core": core, "deleteInstanceDir": "true", "deleteIndex": "true"},
+            )
+
+    check("synonyms: every word maps to one value ('min' is not '1min')", synonyms_unambiguous)
+
     def rotation() -> str:
         # Blue/green: build a fresh core from the freva configset, swap it in
         # for "files", drop the old one.
