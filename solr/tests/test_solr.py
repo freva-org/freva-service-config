@@ -108,6 +108,16 @@ def core_status() -> Dict[str, Any]:
     return solr("/admin/cores", {"action": "STATUS"})
 
 
+def is_temporary() -> bool:
+    """Whether this is the Solr that init-solr starts only to create the cores.
+
+    It serves the freva schema shortly before it is stopped, so it looks ready.
+    What gives it away is its log directory: init-solr sets a second one.
+    """
+    jvm = solr("/admin/info/system")["jvm"]["jmx"]
+    return sum(a.startswith("-Dsolr.logs.dir=") for a in jvm["commandLineArgs"]) > 1
+
+
 def num_found(core: str, q: str = "*:*", fq: Optional[List[str]] = None) -> int:
     params: Dict[str, Any] = {"q": q, "rows": 0}
     if fq:
@@ -154,15 +164,17 @@ def wait(timeout: float) -> None:
             if status.get("initFailures"):
                 raise SystemExit(f"Solr reports core init failures: {status['initFailures']}")
             cores = status.get("status", {})
-            if "files" in cores and "latest" in cores:
+            if is_temporary():
                 # On a first start init-solr runs a temporary Solr that creates
-                # the cores with the default schema, then restarts. Only the
-                # final instance serves the freva schema, so wait for it.
+                # the cores, then stops it and starts the final one.
+                last = "still the temporary Solr that creates the cores"
+            elif "files" in cores and "latest" in cores:
                 for core in ("files", "latest"):
                     solr(f"/{core}/schema/fields/uri")
                 print("Solr is up, cores files and latest serve the freva schema", flush=True)
                 return
-            last = f"cores loaded: {sorted(cores)}"
+            else:
+                last = f"cores loaded: {sorted(cores)}"
         except (urllib.error.URLError, OSError, ValueError) as error:
             last = type(error).__name__
         time.sleep(2)
